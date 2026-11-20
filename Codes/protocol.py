@@ -1,57 +1,47 @@
-"""Length-prefixed UTF-8 JSON messages shared by the client and server."""
+"""Bounded UTF-8 JSON-line framing shared by the submitted client and server."""
 import json
-import struct
 
-HEADER = struct.Struct("!I")
-MAX_PAYLOAD = 131072
-VERSION = 1
+MAX_MESSAGE = 64 * 1024
 
 
 class ProtocolError(ValueError):
-    """The peer sent an invalid frame."""
+    """One complete frame could be recovered, but its payload is invalid."""
 
 
-def reject_constant(value):
-    raise ValueError(f"Invalid JSON constant {value}")
+class FrameTooLarge(ProtocolError):
+    """Close the connection: continuing to buffer would exceed the frame limit."""
 
 
-def encode(message):
-    payload = json.dumps(message, ensure_ascii=True, allow_nan=False,
-                         separators=(",", ":")).encode("utf-8")
-    if not 1 <= len(payload) <= MAX_PAYLOAD:
-        raise ProtocolError("Invalid payload length")
-    return HEADER.pack(len(payload)) + payload
+def encode_message(message):
+    # Keep valid Unicode in UTF-8: ASCII escaping can triple the size of a legal
+    # emoji-rich catalogue. Escape only lone surrogate code points if present.
+    return (json.dumps(message, ensure_ascii=False, allow_nan=False) + "\n").encode(
+        "utf-8", errors="backslashreplace")
 
 
-class Decoder:
+def decode_message(raw):
+    def invalid_constant(value):
+        raise ValueError(f"Non-JSON number: {value}")
+    try:
+        message = json.loads(raw.decode("utf-8"), parse_constant=invalid_constant)
+        if not isinstance(message, dict):
+            raise ValueError("Message must be a JSON object")
+        return message
+    except (UnicodeError, ValueError, RecursionError) as exc:
+        raise ProtocolError("Expected one UTF-8 JSON object") from exc
+
+
+class LineBuffer:
     def __init__(self):
-        self.buffer = bytearray()
+        self.buffer = b""
 
-    def feed(self, data):
-        self.buffer.extend(data)
-        offset = 0
-        while len(self.buffer) - offset >= HEADER.size:
-            size, = HEADER.unpack_from(self.buffer, offset)
-            if not 1 <= size <= MAX_PAYLOAD:
-                raise ProtocolError("Invalid payload length")
-            start = offset + HEADER.size
-            end = start + size
-            if len(self.buffer) < end:
-                break
-            try:
-                message = json.loads(self.buffer[start:end].decode("utf-8"),
-                                     parse_constant=reject_constant)
-            except (ValueError, RecursionError) as exc:
-                raise ProtocolError("Invalid UTF-8 or JSON payload") from exc
-            if not isinstance(message, dict):
-                raise ProtocolError("Expected a JSON object")
-            offset = end
-            yield message
-        del self.buffer[:offset]
-
-
-def port_number(value):
-    port = int(value)
-    if not 1 <= port <= 65535:
-        raise ValueError("port must be in 1..65535")
-    return port
+    def feed(self, chunk):
+        self.buffer += chunk
+        while b"\n" in self.buffer:
+            raw, self.buffer = self.buffer.split(b"\n", 1)
+            if len(raw) > MAX_MESSAGE:
+                raise FrameTooLarge("Message exceeds 65536 bytes")
+            if raw:
+                yield raw
+        if len(self.buffer) > MAX_MESSAGE:
+            raise FrameTooLarge("Message exceeds 65536 bytes")

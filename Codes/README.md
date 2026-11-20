@@ -1,92 +1,133 @@
-# CSI201 Coursework I — Networked Quiz Tournament
+# CSI201 Networked Quiz Tournament
 
-## Running in the course environment
+Code and test handoff revised 13 November 2026. Python 3.12 Standard Library,
+raw TCP sockets and CLI only. No installation step, GUI, database or external
+service is required. This is not the complete assessed submission: the team must
+provide the report, video and contribution evidence, and rerun assessed checks
+inside the examiner-provided Docker image. No official Docker run is claimed.
 
-Extract the submission into the directory mounted by the examiner-provided
-Docker image. Open three shell sessions in **the same running container** and
-change to its mounted `Codes` directory in each session.
+## Files
 
-Server:
+- `server.py`: bank validation, identity, rooms, timing, scoring and socket lifecycle.
+- `client.py`: plain-terminal commands, event display and response matching.
+- `protocol.py`: shared bounded UTF-8 JSON-line framing; keep beside both programs.
+- `questions.json`: two quizzes, five questions each; server-only input.
+- `tests/`: standard-library unit and real TCP integration tests.
+- `PROTOCOL.md`: actual protocol, state, timing, concurrency and errors.
+- `HANDOFF_zh.md`: Chinese Docker testing and handoff instructions.
 
-```sh
+## Run
+
+Work in this directory (`Codes` in the ZIP). Terminal 1:
+
+```bash
 python3 server.py --host 127.0.0.1 --port 5000 --questions questions.json
 ```
 
-Wait for `SERVER_READY`, then run one command per client shell:
+Expect `SERVER_READY 127.0.0.1:5000` after validation and listening. Address, port
+and file path come from arguments; 5000 is an example, not hard-coded.
 
-```sh
-python3 client.py --server 127.0.0.1 --port 5000 --id 101 --name Alice
-python3 client.py --server 127.0.0.1 --port 5000 --id 102 --name Ben
+Terminal 2:
+
+```bash
+python3 client.py --server 127.0.0.1 --port 5000 --id alice --name Alice
 ```
 
-When the course permits separate containers, bind the server to `0.0.0.0`,
-connect the containers to the same Docker network, and set `--server` to the
-server container's reachable IPv4 address or hostname. The port is selected
-by the operator. No packages need to be installed inside the container.
+Terminal 3:
 
-With the supplied lab environment, put a copy of the submission directory next to
-its `compose.yaml` and `Dockerfile`. From that environment directory, run
-`docker compose build python`, then
-`docker compose run --rm --name csi201-session --entrypoint sh python`.
-Inside the shell run `cd /code/CSI201-CW-Part-I/Codes` (adjust the name to match
-your directory). Open additional shells with
-`docker exec -it csi201-session sh` and change to the same path. Use the image
-or tag designated by the module team on Learning Mall for formal assessment.
+```bash
+python3 client.py --server 127.0.0.1 --port 5000 --id bob --name Bob
+```
 
-## Terminal commands
+For official execution, run all three inside the same official container in
+separate attached terminals, or follow the module team's networking instructions.
+The image name/tag is intentionally not invented. See `HANDOFF_zh.md`.
 
-| Command | Behaviour |
-|---|---|
-| `/help` | Show available commands |
-| `/quizzes` | List available quizzes and their counts |
-| `/rooms` | List joinable rooms and their codes |
-| `/create geography` | Create a room for the selected quiz and become host |
-| `/join CODE` | Join a lobby using its displayed code |
-| `/players` | Show room membership and readiness |
-| `/ready`, `/unready` | Change your lobby readiness |
-| `/start` | Start the quiz as host once all players are ready |
-| `B` or `/answer B` | Send a choice for the currently displayed question |
-| `/score` | Show current or final standings |
-| `/leave` | Leave your current room |
-| `/quit` | Log out and close the client |
+## Example workflow
 
-For a first game, Alice creates a room and tells Ben its code. Ben joins. Both
-run `/ready`, then Alice runs `/start`. After each question is displayed,
-each player can type A, B, C or D and press Enter. Lowercase choices also work.
-The server pushes results and standings once everyone still in the room has
-answered or the deadline expires. The next question appears after a one-second pause.
+1. Alice: `quizzes`, then `create network-basics`; record the room ID.
+2. Bob: `rooms`, then `join ROOM_ID` using the returned room ID.
+3. Both: `players` to inspect, then `ready`.
+4. Alice: `start` (host only; at least two players; everyone ready).
+5. For each question: `answer B`, or explicitly `answer NET001 B` with its ID.
+6. Wait for the server deadline. Results and the next question appear automatically.
+7. Read the final leaderboard. `leave` to enter another room; `quit` to disconnect.
 
-## Verification
+The sample has 15-second limits: five questions take about 75 seconds. Events
+display without pressing Enter. No colour or terminal cursor control is required.
 
-From `Codes` inside the specified image, run:
+## CLI commands
 
-```sh
+| Command | Purpose |
+| --- | --- |
+| `help` | List commands |
+| `quizzes` | List public metadata, without questions or answers |
+| `create <quiz_id>` | Create a waiting room and become host |
+| `rooms` | List waiting/joinable rooms |
+| `join <room_id>` | Join a waiting room |
+| `players` | List ID, name, role, readiness and points |
+| `ready` | Mark ready; there is no unready command |
+| `start` | Host starts after everyone is ready, minimum two players |
+| `answer B` | Answer the displayed question once, A/B/C/D |
+| `answer NET001 B` | Explicitly identify the displayed question |
+| `status` | Display local room and open-question state |
+| `leave` | Leave room, remain connected |
+| `quit` | Receive goodbye and disconnect |
+
+User IDs: case-sensitive, 1–32 ASCII letters/digits/underscores/hyphens, unique
+while active. Names: printable strings of 1–40 characters, stored trimmed. Room
+IDs are case-insensitive. EOF/Ctrl+C exits a client. Ctrl+C stops the server and
+closes logged-in and pre-login sockets. CLI input lines are limited to 4096 bytes.
+
+## Repeatable verification
+
+From `Codes`, inside the examiner-provided image:
+
+```bash
 python3 --version
 python3 -B -m unittest discover -s tests -v
 ```
 
-The suite uses temporary, schema-valid banks with a five-second question
-limit for reproducibility. It also launches the submitted client twice and
-completes a five-question quiz. The suite starts ten submitted CLI processes in two simultaneous rooms.
-A separate ten-connection wire test inspects events and exact failure codes. For a live terminal
-demonstration, launch ten copies of the submitted client with distinct IDs
-and display names and split them into two rooms.
+Require Python 3.12. The suite normally takes 30–45 seconds. It starts temporary
+loopback servers and generates valid five-question/five-second banks. It uses
+the submitted QuizClient implementation and an actual CLI subprocess. Raw-socket
+cases additionally check framing and invalid input. These supplement, not replace,
+the required paired CLI demonstration.
 
-## Rules and limitations
+To capture a fresh official-container log:
 
-- One TCP connection represents one live session. IDs are case-sensitive;
-  display names are unique case-insensitively while connected. These labels
-  are not verified identities.
-- A room holds 2–20 players for play. Only the host can start and all members
-  must be ready. A room accepts new players only in the lobby.
-- The server closes a question when all remaining players answer or the
-  monotonic deadline is reached. Accepted correct answers earn the listed
-  points. Other outcomes earn zero. Ties sort by ascending user ID.
-- A departing host is replaced by the earliest remaining member. Departed
-  players remain in that match's standings, including points already earned.
-  A finished room remains available to its members until everyone leaves.
-- The program is IPv4, in-memory, and intended for the course environment.
-  No persistence, reconnect-to-match, identity verification or encryption is
-  provided. The server accepts up to 64 simultaneous connections.
-- Errors go to the terminal. No log file is required. Run `/quit` to exit the
-  client and press Ctrl+C in the server terminal for `SERVER_STOPPED`.
+```bash
+python3 -B -m unittest discover -s tests -v > test_results.txt 2>&1
+```
+
+Local macOS checks are diagnostic only. Generate all assessed evidence and visual
+materials in accordance with the course rules from the team's own official runs.
+
+## Assumptions and known limits
+
+- Only the server reads the bank. A valid replacement may contain 1–20 quizzes,
+  each 5–50 questions. The submitted sample contains two quizzes.
+- Validate the whole file before listening. Maximum size is 1,048,576 bytes.
+  Extra object fields are allowed except `options` must have exactly A/B/C/D.
+  Integer fields reject booleans and floats; non-JSON NaN/Infinity are invalid.
+- Questions follow file order. The configured time_limit is a monotonic server
+  deadline. All players answering early does not close a question early.
+- The first valid on-time answer for the current room/question counts. Correct
+  answers earn configured points; wrong/missing answers score zero. Rejected
+  late/duplicate answers never replace an accepted answer.
+- Correct answers are revealed only in closed-question results. Ranking is by
+  descending score, then ascending case-sensitive user ID.
+- Host leaves: transfer to the earliest remaining room member. Play continues;
+  departed members are excluded from subsequent results and final ranking.
+  Empty rooms are removed. Finished rooms remain until everyone leaves. There is
+  no joining during play, in-place restart or session resume.
+- A per-client 128-message outbox and one-second socket timeout prevent blocking
+  writes under the shared state lock. Full queues/slow writes disconnect that peer.
+- No password authentication, TLS, persistent scores, connection cap, idle-login
+  expiry, rate limiting or comprehensive denial-of-service protection is provided.
+- Plain-text events may share a line with characters currently being typed; no
+  Enter is needed to refresh. Unicode column widths vary with terminal fonts.
+  There is no live countdown animation.
+
+The protocol is our implemented JSON-line design; it does not claim compatibility
+with the optional length-prefixed reference. Both updated sides must be used.

@@ -53,7 +53,7 @@ The image name/tag is intentionally not invented. See `HANDOFF_zh.md`.
 6. Wait for the server deadline. Results and the next question appear automatically.
 7. Read the final leaderboard. `leave` to enter another room; `quit` to disconnect.
 
-The sample has 15-second limits: five questions take about 75 seconds. Events
+The sample has 30-second limits: five questions take about 150 seconds. Events
 display without pressing Enter. No colour or terminal cursor control is required.
 
 ## CLI commands

@@ -16,7 +16,7 @@
             "D": "ICMP"
           },
           "answer": "B",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -29,7 +29,7 @@
             "D": "Patch panel"
           },
           "answer": "A",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -42,7 +42,7 @@
             "D": "FTP"
           },
           "answer": "C",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -55,7 +55,7 @@
             "D": "128"
           },
           "answer": "B",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -68,7 +68,7 @@
             "D": "Transport"
           },
           "answer": "D",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         }
       ]
@@ -88,7 +88,7 @@
             "D": "function"
           },
           "answer": "C",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -101,7 +101,7 @@
             "D": "dict"
           },
           "answer": "A",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -114,7 +114,7 @@
             "D": ";"
           },
           "answer": "B",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -127,7 +127,7 @@
             "D": "dict"
           },
           "answer": "D",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         },
         {
@@ -140,7 +140,7 @@
             "D": "6"
           },
           "answer": "B",
-          "time_limit": 15,
+          "time_limit": 30,
           "points": 100
         }
       ]

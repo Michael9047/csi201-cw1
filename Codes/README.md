@@ -140,7 +140,11 @@ materials in accordance with the course rules from the team's own official runs.
   descending score, then ascending case-sensitive user ID.
 - Host leaves: transfer to the earliest remaining room member. Play continues;
   departed members are excluded from subsequent results and final ranking.
-  Empty rooms are removed. Finished rooms remain until everyone leaves. There is
+  A room remains while at least one member is present; an ongoing match continues
+  even with one player. The last departure closes the room, wakes its game worker
+  and removes it. Workers are bound to their original room instance, so reuse of
+  a deleted room ID cannot receive an old match's events or scores.
+  Finished rooms remain until everyone leaves. There is
   no joining during play, in-place restart or session resume.
 - A per-client 128-message outbox and one-second socket timeout prevent blocking
   writes under the shared state lock. Full queues/slow writes disconnect that peer.

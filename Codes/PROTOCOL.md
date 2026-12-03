@@ -107,7 +107,10 @@ belongs to at most one room. Rooms go waiting -> playing -> finished. Only the
 host starts, with at least two players and all ready. No unready, join-during-play
 or in-place restart. A member may leave at any time. The earliest remaining member
 becomes host; play continues. Departed players disappear from later results and
-final ranking. Empty rooms are removed; finished rooms remain until all leave.
+final ranking. Any room remains while at least one member is present, including
+a match with one remaining player. The last departure closes and removes the
+room and signals its own cancellation event to wake the game worker. Finished
+rooms likewise remain until all leave.
 
 The server validates the entire bank before listening, retains file order and
 sets a time.monotonic deadline before queuing a question. The first valid on-time
@@ -121,6 +124,11 @@ interrupts waits without revealing answers prematurely.
 One reader per connection, one FIFO writer per connection, one worker per playing
 room. A shared reentrant lock protects identity, room state, membership, readiness,
 answers and scores. Responses/events are enqueued during protected transitions.
+The game worker receives the original room object at START and checks that the
+room ID still maps to that same object before opening, settling or finishing a
+question sequence. A replacement room cannot inherit an old worker even if its
+ID is reused. Each room has a cancellation event; only its final departure or
+server shutdown signals it. Shutdown signals all room events to interrupt waits.
 Client.send never waits for socket I/O; only the writer calls sendall. Each outbox
 has 128 slots. Full outbox or one-second write timeout closes only that peer.
 Read timeouts simply recheck shutdown. No blocking write holds the room/state lock.

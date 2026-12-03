@@ -227,7 +227,7 @@ class QuizServer:
                     room = {"room_id": room_id, "quiz_id": quiz_id, "host": c.user_id,
                             "players": {c.user_id: c}, "ready": set(), "status": "waiting",
                             "closed": False, "scores": {}, "answers": {}, "question_index": -1,
-                            "deadline": 0}
+                            "deadline": 0, "cancelled": threading.Event()}
                     self.rooms[room_id] = room
                     c.room_id = room_id
                     self.response(c, rid, True, room_id=room_id, message="Room created; you are host")
@@ -293,7 +293,8 @@ class QuizServer:
                     room["scores"] = {uid: 0 for uid in room["players"]}
                     self.response(c, rid, True, message="Tournament started")
                     self.broadcast(room, "game_started")
-                    self.start_worker(self.run_game, room["room_id"])
+                    # Bind the worker to this room instance, even before it starts.
+                    self.start_worker(self.run_game, room)
 
             elif op == "ANSWER":
                 room = self.rooms.get(c.room_id)
@@ -339,19 +340,21 @@ class QuizServer:
                     self.broadcast(room, "host_changed", host=room["host"])
                 if not room["players"]:
                     room["closed"] = True
+                    room["cancelled"].set()
                     self.rooms.pop(room["room_id"], None)
             c.room_id = None
 
-    def run_game(self, room_id):
+    def run_game(self, room):
+        room_id = room["room_id"]
         with self.lock:
-            room = self.rooms.get(room_id)
-            if not room:
+            if (self.rooms.get(room_id) is not room or room["closed"]
+                    or self.stopping.is_set()):
                 return
             quiz = self.quiz_by_id[room["quiz_id"]]
         for index, question in enumerate(quiz["questions"]):
             with self.lock:
-                room = self.rooms.get(room_id)
-                if not room or room["closed"] or len(room["players"]) == 0:
+                if (self.rooms.get(room_id) is not room or room["closed"]
+                        or not room["players"] or self.stopping.is_set()):
                     return
                 room["question_index"] = index
                 room["answers"] = {}
@@ -362,11 +365,11 @@ class QuizServer:
                 self.broadcast(room, "question", question=public_q, number=index + 1,
                                total=len(quiz["questions"]))
                 deadline = room["deadline"]
-            if self.stopping.wait(max(0, deadline - time.monotonic())):
+            if room["cancelled"].wait(max(0, deadline - time.monotonic())):
                 return
             with self.lock:
-                room = self.rooms.get(room_id)
-                if not room or room["closed"]:
+                if (self.rooms.get(room_id) is not room or room["closed"]
+                        or self.stopping.is_set()):
                     return
                 correct = question["answer"]
                 results = []
@@ -383,8 +386,8 @@ class QuizServer:
                                correct_answer=correct,
                                results=results, points=question["points"])
         with self.lock:
-            room = self.rooms.get(room_id)
-            if room and not room["closed"]:
+            if (self.rooms.get(room_id) is room and not room["closed"]
+                    and not self.stopping.is_set()):
                 leaderboard = [{"user_id": uid, "name": player.name,
                                 "score": room["scores"].get(uid, 0)}
                                for uid, player in room["players"].items()]
@@ -459,6 +462,9 @@ class QuizServer:
             except OSError:
                 pass
         with self.lock:
+            # Wake each room independently; abandoning one room never stops others.
+            for room in self.rooms.values():
+                room["cancelled"].set()
             connections = list(self.connections)
             workers = list(self.workers)
         for c in connections:

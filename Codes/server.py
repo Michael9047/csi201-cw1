@@ -16,7 +16,8 @@ OUTBOX_SIZE = 128
 VALID_ID_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 
 def visible_string(value, low, high):
-    return isinstance(value, str) and low <= len(value.strip()) and len(value) <= high
+    return (isinstance(value, str) and low <= len(value.strip()) and len(value) <= high
+            and (not value or value.isprintable()))
 
 def valid_identifier(value):
     return visible_string(value, 1, 32) and all(c in VALID_ID_CHARS for c in value)
@@ -48,9 +49,9 @@ def load_questions(path):
             raise ValueError(f"Quiz {qi}: invalid or duplicate quiz_id")
         quiz_ids.add(qid)
         if not visible_string(quiz.get("title"), 1, 100):
-            raise ValueError(f"Quiz {qid}: title must contain 1 to 100 characters")
+            raise ValueError(f"Quiz {qid}: title must contain 1 to 100 printable characters")
         if not visible_string(quiz.get("description"), 0, 300):
-            raise ValueError(f"Quiz {qid}: description must contain 0 to 300 characters")
+            raise ValueError(f"Quiz {qid}: description must contain 0 to 300 printable characters")
         questions = quiz.get("questions")
         if not isinstance(questions, list) or not 5 <= len(questions) <= 50:
             raise ValueError(f"Quiz {qid}: questions must contain 5 to 50 items")
@@ -62,12 +63,12 @@ def load_questions(path):
                 raise ValueError(f"Quiz {qid}, question {ni}: invalid or duplicate question_id")
             question_ids.add(qid2)
             if not visible_string(q.get("text"), 1, 500):
-                raise ValueError(f"Question {qid2}: text must contain 1 to 500 characters")
+                raise ValueError(f"Question {qid2}: text must contain 1 to 500 printable characters")
             opts = q.get("options")
             if not isinstance(opts, dict) or set(opts) != {"A", "B", "C", "D"}:
                 raise ValueError(f"Question {qid2}: options must contain exactly A, B, C and D")
             if not all(visible_string(opts[k], 1, 200) for k in "ABCD"):
-                raise ValueError(f"Question {qid2}: every option must contain 1 to 200 characters")
+                raise ValueError(f"Question {qid2}: every option must contain 1 to 200 printable characters")
             if q.get("answer") not in ("A", "B", "C", "D"):
                 raise ValueError(f"Question {qid2}: answer must be A, B, C or D")
             if type(q.get("time_limit")) is not int or not 5 <= q["time_limit"] <= 60:
@@ -196,6 +197,8 @@ class QuizServer:
                     self.response(c, rid, False, error="Invalid user ID or display name")
                 elif uid in self.clients:
                     self.response(c, rid, False, error="This user ID is already active")
+                elif any(other.name == name.strip() for other in self.clients.values()):
+                    self.response(c, rid, False, error="This display name is already active")
                 else:
                     c.user_id, c.name = uid, name.strip()
                     self.clients[uid] = c

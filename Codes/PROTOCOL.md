@@ -57,7 +57,12 @@ processed under current state rules. Duplicate answers are rejected explicitly.
 | QUIT | none | message |
 
 All except HELLO require a registered connection. HELLO is accepted once;
-identity and membership belong to the socket. Invalid required field types,
+identity and membership belong to the socket. Active user IDs and trimmed display
+names must both be unique across the server. Both comparisons are case-sensitive;
+`Alice` and ` Alice ` conflict as names, while `Alice` and `alice` are distinct.
+A failed login reserves neither identifier; disconnect cleanup releases both.
+Names must be printable, nonblank strings of at most 40 characters before trimming.
+Invalid required field types,
 unknown operations/IDs and invalid states produce rejected responses. Unknown
 extra fields are ignored. The server owns host status, scores and deadlines.
 
@@ -88,8 +93,9 @@ All room events contain room_id.
 
 question contains only question_id/text/options/time_limit/points. The answer is
 never copied to an open question. Results contain user_id/name/answer/correct/score;
-score is cumulative and no answer is null. Final ranking rows contain user_id/name/
-score, sorted by descending score then ascending case-sensitive ID.
+score is cumulative; an unanswered submission is represented by JSON null in the
+answer field (shown as `-` by the CLI). Final ranking rows contain user_id/name/score,
+sorted by descending score then ascending case-sensitive ID.
 
 connection_closed/network_error are local notifications, not wire events. Queued
 events from a room already left are ignored. help/status are local commands.

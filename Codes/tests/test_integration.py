@@ -49,9 +49,10 @@ class RunningServer:
     def __init__(self):
         self.temp = tempfile.TemporaryDirectory()
         bank = json.loads((ROOT / "questions.json").read_text())
-        for quiz in bank["quizzes"]:
-            for question in quiz["questions"]:
+        for quiz, points in zip(bank["quizzes"], ((1, 7, 1000, 23, 61), (19, 2, 333, 700, 5))):
+            for question, value in zip(quiz["questions"], points):
                 question["time_limit"] = 5
+                question["points"] = value
         self.bank = bank
         path = Path(self.temp.name)
         (path / "questions.json").write_text(json.dumps(bank))
@@ -70,8 +71,8 @@ class RunningServer:
             self.close()
             raise
 
-    def connect(self, uid):
-        return QuizClient("127.0.0.1", self.port, uid, uid.title())
+    def connect(self, uid, name=None):
+        return QuizClient("127.0.0.1", self.port, uid, name if name is not None else uid.title())
 
     def stop(self):
         if self.process.poll() is None:
@@ -101,14 +102,17 @@ class TCPIntegrationTests(unittest.TestCase):
         self.addCleanup(self.server.close)
         self.clients = []
 
-    def connect(self, uid):
-        client = self.server.connect(uid)
+    def connect(self, uid, name=None):
+        client = self.server.connect(uid, name)
         self.clients.append(client)
         self.addCleanup(client.close)
         return client
 
     def test_ten_paired_clients_two_rooms_complete_tournament(self):
-        clients = [self.connect(f"player{i}") for i in range(10)]
+        # Deliberately differ from ID sort order, including mixed-case ties.
+        user_ids = ["zeta", "alpha", "Alpha", "beta", "Beta",
+                    "omega", "gamma", "Gamma", "delta", "Delta"]
+        clients = [self.connect(uid, f"Player {i}") for i, uid in enumerate(user_ids)]
         room_ids = []
         for offset, quiz in zip((0, 5), self.server.bank["quizzes"]):
             room = clients[offset].request("CREATE_ROOM", quiz_id=quiz["quiz_id"])["room_id"]
@@ -127,6 +131,9 @@ class TCPIntegrationTests(unittest.TestCase):
                 self.assertEqual(message["room_id"], room_ids[i // 5])
                 self.assertEqual(q["question_id"], self.server.bank["quizzes"][i // 5]["questions"][index]["question_id"])
                 self.assertNotIn("answer", q)
+                configured = self.server.bank["quizzes"][i // 5]["questions"][index]
+                self.assertEqual(q["points"], configured["points"])
+                self.assertEqual(q["time_limit"], configured["time_limit"])
                 fields = dict(room_id=message["room_id"], question_id=q["question_id"])
                 if previous_ids[i]:
                     with self.assertRaises(RuntimeError):
@@ -145,16 +152,30 @@ class TCPIntegrationTests(unittest.TestCase):
                 self.assertEqual(result["question_id"], previous_ids[i])
                 scores = {r["user_id"]: r["score"] for r in result["results"]}
                 offset = (i // 5) * 5
-                expected = {f"player{j}": 0 if j % 5 in (1, 2) else (index + 1) * 100
+                questions = self.server.bank["quizzes"][i // 5]["questions"]
+                total = sum(q["points"] for q in questions[:index + 1])
+                expected = {user_ids[j]: 0 if j % 5 in (1, 2) else total
                             for j in range(offset, offset + 5)}
                 self.assertEqual(scores, expected)
+                self.assertEqual(result["points"], questions[index]["points"])
+                rows = {r["user_id"]: r for r in result["results"]}
+                for j in range(offset, offset + 5):
+                    row = rows[user_ids[j]]
+                    self.assertEqual(row["correct"], j % 5 not in (1, 2))
+                    if j % 5 == 2:
+                        self.assertIsNone(row["answer"])
                 if index == 0:
                     with self.assertRaises(RuntimeError):
                         client.request("ANSWER", room_id=room_ids[i // 5],
                                        question_id=previous_ids[i], answer="A")
         for i, client in enumerate(clients):
             board = event(client, "leaderboard")["leaderboard"]
-            self.assertEqual([r["score"] for r in board], [500, 500, 500, 0, 0])
+            offset = (i // 5) * 5
+            total = sum(q["points"] for q in self.server.bank["quizzes"][i // 5]["questions"])
+            expected = [(user_ids[j], 0 if j % 5 in (1, 2) else total)
+                        for j in range(offset, offset + 5)]
+            expected.sort(key=lambda row: (-row[1], row[0]))
+            self.assertEqual([(r["user_id"], r["score"]) for r in board], expected)
             event(client, "game_finished")
 
     def test_raw_fragmentation_malformed_fields_and_recovery(self):
@@ -184,6 +205,29 @@ class TCPIntegrationTests(unittest.TestCase):
         replacement = self.connect("alice")
         self.assertTrue(replacement.request("LIST_QUIZZES")["ok"])
         self.assertEqual(bob.request("QUIT")["message"], "Goodbye")
+
+    def test_display_name_is_unique_after_trimming_and_released_on_disconnect(self):
+        alice = QuizClient("127.0.0.1", self.server.port, "alice", "  Same Name  ")
+        self.addCleanup(alice.close)
+        bob = self.connect("bob")
+        room = alice.request("CREATE_ROOM", quiz_id="network-basics")["room_id"]
+        bob.request("JOIN_ROOM", room_id=room)
+        names = {p["user_id"]: p["name"] for p in bob.request("PARTICIPANTS")["participants"]}
+        self.assertEqual(names["alice"], "Same Name")
+        for name in ("Same Name", " Same Name "):
+            with self.subTest(name=name), self.assertRaisesRegex(RuntimeError, "display name is already active"):
+                QuizClient("127.0.0.1", self.server.port, "candidate", name)
+        # A rejected login must not reserve its otherwise valid user ID.
+        candidate = QuizClient("127.0.0.1", self.server.port, "candidate", "Another Name")
+        self.addCleanup(candidate.close)
+        # Name comparison, like ID comparison, is case-sensitive.
+        distinct = QuizClient("127.0.0.1", self.server.port, "distinct", "same name")
+        self.addCleanup(distinct.close)
+        alice.close()
+        self.assertEqual(event(bob, "host_changed")["host"], "bob")
+        replacement = QuizClient("127.0.0.1", self.server.port, "replacement", "Same Name")
+        self.addCleanup(replacement.close)
+        self.assertTrue(replacement.request("LIST_QUIZZES")["ok"])
 
     def test_shutdown_closes_prelogin_and_authenticated_sockets(self):
         client = self.connect("active")

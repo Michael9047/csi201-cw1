@@ -1,6 +1,6 @@
 # CSI201 Networked Quiz Tournament
 
-Code and test handoff revised 13 November 2026. Python 3.12 Standard Library,
+Code and test handoff revised 3 December 2026. Python 3.12 Standard Library,
 raw TCP sockets and CLI only. No installation step, GUI, database or external
 service is required. This is not the complete assessed submission: the team must
 provide the report, video and contribution evidence, and rerun assessed checks
@@ -75,8 +75,11 @@ display without pressing Enter. No colour or terminal cursor control is required
 | `quit` | Receive goodbye and disconnect |
 
 User IDs: case-sensitive, 1–32 ASCII letters/digits/underscores/hyphens, unique
-while active. Names: printable strings of 1–40 characters, stored trimmed. Room
-IDs are case-insensitive. EOF/Ctrl+C exits a client. Ctrl+C stops the server and
+while active. Names: printable strings of 1–40 characters, stored trimmed and
+unique across active connections. Name comparison is case-sensitive after trimming:
+`Alice` and ` Alice ` conflict; `Alice` and `alice` are distinct. Rejected logins
+reserve neither the ID nor the name; disconnect cleanup releases both. Room IDs
+are case-insensitive. EOF/Ctrl+C exits a client. Ctrl+C stops the server and
 closes logged-in and pre-login sockets. CLI input lines are limited to 4096 bytes.
 
 ## Repeatable verification
@@ -97,8 +100,21 @@ the required paired CLI demonstration.
 To capture a fresh official-container log:
 
 ```bash
-python3 -B -m unittest discover -s tests -v > test_results.txt 2>&1
+python3 -B -m unittest discover -s tests -v > /tmp/test_results.txt 2>&1
+cat /tmp/test_results.txt
 ```
+
+`/work` may be mounted read-only; write logs to `/tmp`. While the container is
+still running, copy the log from a host terminal (replace the container name if
+needed):
+
+```bash
+docker cp csi201-cw1-test:/tmp/test_results.txt ./test_results.txt
+```
+
+Copy before leaving a container started with `--rm`; its temporary files are
+removed on exit. Check the test command's exit status before running `cat`;
+printing a log does not establish that the tests passed.
 
 Local macOS checks are diagnostic only. Generate all assessed evidence and visual
 materials in accordance with the course rules from the team's own official runs.
@@ -110,6 +126,11 @@ materials in accordance with the course rules from the team's own official runs.
 - Validate the whole file before listening. Maximum size is 1,048,576 bytes.
   Extra object fields are allowed except `options` must have exactly A/B/C/D.
   Integer fields reject booleans and floats; non-JSON NaN/Infinity are invalid.
+- Quiz titles, descriptions, question text and option text must be printable
+  Unicode (`str.isprintable()`); an empty description is allowed. Tabs, newlines,
+  control characters, zero-width spaces and lone surrogates are rejected.
+  Printable Chinese and emoji are accepted. Minimum text lengths are checked
+  after trimming; maximum lengths apply to the original strings.
 - Questions follow file order. The configured time_limit is a monotonic server
   deadline. All players answering early does not close a question early.
 - The first valid on-time answer for the current room/question counts. Correct

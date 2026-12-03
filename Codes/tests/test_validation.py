@@ -2,6 +2,7 @@ import json
 import tempfile
 import unittest
 import sys
+import subprocess
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import load_questions
@@ -28,6 +29,45 @@ class QuestionValidationTests(unittest.TestCase):
 
     def test_valid_bank(self):
         self.assertEqual(len(load_questions(self.write(VALID))), 1)
+
+    def test_non_printable_characters_in_bank_text_are_rejected(self):
+        for field in ("title", "description", "text", "option"):
+            for character in ("\t", "\n", "\r", "\x00", "\x1b", "\x7f", "\u200b", "\ud800"):
+                data = json.loads(json.dumps(VALID))
+                quiz = data["quizzes"][0]
+                question = quiz["questions"][0]
+                target = quiz if field in ("title", "description") else question
+                key = field
+                if field == "option":
+                    target, key = question["options"], "A"
+                target[key] = "Before" + character + "after"
+                with self.subTest(field=field, character=repr(character)):
+                    with self.assertRaises(ValueError):
+                        load_questions(self.write(data))
+
+    def test_printable_unicode_and_empty_description_remain_valid(self):
+        data = json.loads(json.dumps(VALID))
+        quiz = data["quizzes"][0]
+        quiz["title"] = "中文 Quiz 😀"
+        quiz["questions"][0]["text"] = "Which answer? 中文 😀"
+        quiz["questions"][0]["options"]["A"] = "中文 answer 😀"
+        self.assertEqual(load_questions(self.write(data)), data["quizzes"])
+        quiz["description"] = "中文 description 😀"
+        self.assertEqual(load_questions(self.write(data)), data["quizzes"])
+
+    def test_non_printable_bank_fails_startup_before_readiness(self):
+        data = json.loads(json.dumps(VALID))
+        data["quizzes"][0]["title"] = "Invalid\tquiz"
+        try:
+            result = subprocess.run(
+                [sys.executable, "-B", str(Path(__file__).resolve().parents[1] / "server.py"),
+                 "--host", "127.0.0.1", "--port", "5000", "--questions", self.write(data)],
+                capture_output=True, text=True, timeout=5)
+        except subprocess.TimeoutExpired:
+            self.fail("The server must reject a non-printable question bank and exit")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QUESTION_BANK_ERROR", result.stdout + result.stderr)
+        self.assertNotIn("SERVER_READY", result.stdout + result.stderr)
 
     def test_wrong_schema_version(self):
         data = dict(VALID)

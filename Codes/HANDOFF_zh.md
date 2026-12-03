@@ -24,6 +24,10 @@
 - 每连接使用有限发送队列和写超时，网络发送不占公共状态锁等待慢客户端。
 - 统一处理 TCP 分片、合并、超长帧、无效 UTF-8/JSON 和非 JSON 数值。
 - 支持合法中文及 emoji 题库；校验整数类型、全文件唯一 ID 和字符串边界。
+- 题库标题、描述、题干及选项须为可打印 Unicode；描述可为空。拒绝 tab、换行、
+  控制字符、零宽空格及孤立代理字符；允许可打印中文和 emoji。
+- 活动用户 ID 与去首尾空格后的显示名称均须唯一，比较区分大小写。
+  Alice 与“ Alice ”重名，Alice 与 alice 不重名；断线清理后 ID 和名称均释放。
 - 登录前连接也会被追踪；断线唤醒等待响应；Ctrl+C 关闭监听和全部连接。
 - 离开房间后忽略该房间残留事件。
 - 补充标准库回归测试、真实 TCP 联调和实际命令行子进程测试。
@@ -39,10 +43,14 @@ ANSWER 增加了 room_id/question_id，必须成对更新客户端、服务端�
 在解压后的 Codes 目录打开宿主机终端 A：
 
 ```bash
-docker run --rm -it --name csi201-cw1-test -v "$PWD":/work -w /work <官方镜像名:标签> /bin/sh
+docker run --rm -it --name csi201-cw1-test --network none \
+  --mount "type=bind,source=$PWD,target=/work,readonly" \
+  --workdir /work --entrypoint /bin/sh OFFICIAL_IMAGE:TAG
 ```
 
-替换镜像名和标签；只挂载代码目录。若镜像不含 /bin/sh，使用讲师提供的入口。
+将 OFFICIAL_IMAGE:TAG 替换为课程镜像名及标签；只读挂载代码目录。
+显式覆盖 ENTRYPOINT，避免镜像默认 Python 入口尝试执行 /bin/sh。
+若镜像不含 /bin/sh，使用讲师提供的入口。
 容器 A 内运行：
 
 ```bash
@@ -54,9 +62,17 @@ python3 -B -m unittest discover -s tests -v
 留日志可以在容器内运行：
 
 ```bash
-python3 -B -m unittest discover -s tests -v > test_results.txt 2>&1
+python3 -B -m unittest discover -s tests -v > /tmp/test_results.txt 2>&1
 ```
 
+测试命令结束后先检查退出状态和日志；显示日志本身不代表测试通过。
+日志写入 /tmp，适用于 /work 只读挂载。在容器仍运行时，从宿主机保存：
+
+```bash
+docker cp csi201-cw1-test:/tmp/test_results.txt ./test_results.txt
+```
+
+退出带 --rm 的容器前必须完成复制，否则临时日志会被删除。
 然后容器 A 内启动服务端：
 
 ```bash
@@ -76,7 +92,7 @@ docker exec -it -w /work csi201-cw1-test python3 client.py --server 127.0.0.1 --
 ```
 
 全部进程都在同一官方容器内，无需映射宿主机端口。更多玩家打开更多 exec 会话，
-并使用唯一用户 ID。5000 是示例，能改成其他可用端口。
+并使用唯一用户 ID 和显示名称。5000 是示例，能改成其他可用端口。
 
 ## 人工验收
 
@@ -89,7 +105,7 @@ docker exec -it -w /work csi201-cw1-test python3 client.py --server 127.0.0.1 --
 - [ ] 完成五题，核对最终分数和同分按 ID 升序的排名。
 - [ ] 十个实际 CLI 客户端在线，建两个房间分别运行，检查互不串题、串分。
 - [ ] 等待中退出房主，剩余玩家收到新房主；比赛中退出一人，其余玩家继续。
-- [ ] 客户端 Ctrl+C 不影响服务端；空房间消失；重复 ID 被拒绝，断线后释放。
+- [ ] 客户端 Ctrl+C 不影响服务端；空房间消失；重复 ID 或去首尾空格后重名被拒绝，断线后释放。
 - [ ] 服务端 Ctrl+C 后客户端报告断线并退出；原端口可重新启动。
 - [ ] 跑完整自动测试，覆盖损坏消息、错误字段、分片/合并及慢发送等场景。
 - [ ] 更换你们自己的合法题库、端口、相对路径再运行，避免只验证示例配置。
